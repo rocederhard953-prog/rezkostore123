@@ -50,9 +50,9 @@ h2 { font-size: clamp(1.55rem, 3vw, 2.15rem); line-height: 1.12; letter-spacing:
 .filters button { padding: .46rem .74rem; border: 0; border-radius: 6px; color: #b2c4de; background: transparent; font-size: .87rem; font-weight: 650; }
 .filters button:hover, .secondary:hover { background: #223b6d; }
 .filters [aria-pressed=true] { background: #24448c; color: #fff; }
-.cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .85rem; }
+.cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .85rem; }
 .card { display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--line); border-radius: 15px; background: var(--panel); }
-.card-art { width: 100%; height: 122px; display: block; object-fit: cover; background: #0d1832; }
+.card-art { width: 100%; height: clamp(118px, 16vw, 184px); display: block; object-fit: cover; background: #0d1832; }
 .card-body { display: flex; flex: 1; flex-direction: column; gap: .62rem; padding: .94rem; }
 .platform { align-self: start; }
 .card h3 { font-size: 1.09rem; line-height: 1.2; overflow-wrap: anywhere; }
@@ -73,6 +73,12 @@ dialog h2 { margin: .7rem 2.4rem .7rem 0; font-size: 1.65rem; overflow-wrap: any
 dialog p { margin-bottom: .85rem; color: #bdcce3; line-height: 1.5; overflow-wrap: anywhere; }
 .close { position: absolute; top: 1rem; right: 1rem; display: grid; place-items: center; width: 38px; height: 38px; border: 1px solid #456293; border-radius: 8px; background: #20355c; color: #fff; font-size: 1.4rem; }
 .dialog-art { display: block; width: 100%; height: 155px; margin-bottom: .8rem; object-fit: cover; border-radius: 12px; background: #0d1832; }
+.product-gallery { margin: 0 0 1rem; }
+.product-art { height: clamp(180px, 34vh, 260px); object-fit: contain; background: #080e21; }
+.gallery-controls { display: grid; grid-template-columns: auto 1fr auto; gap: .4rem; align-items: center; }
+.gallery-controls button { min-height: 40px; padding-inline: .5rem; }
+.gallery-caption { text-align: center; color: var(--muted); font-size: .83rem; }
+dialog .product-price { color: #a4c8ff; font-weight: 750; }
 .dialog-steps { grid-template-columns: 1fr; margin-bottom: 0; }
 [hidden] { display: none !important; }
 button:disabled { cursor: wait; opacity: .65; }

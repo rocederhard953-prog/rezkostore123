@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { openCatalog } from './lib/catalog.mjs';
 import { createTelegramApi, runBot } from './lib/bot.mjs';
 import { createShopApi } from './lib/shop-api.mjs';
+import { productArt } from './lib/products.mjs';
 
 const demo = process.argv.includes('--demo');
 const { BOT_TOKEN: token, WEBAPP_URL: webappUrl, DOMAIN, ADMIN_IDS = '', HOST = '127.0.0.1', PORT = '3000' } = process.env;
@@ -21,11 +22,12 @@ const assets = new Map(Object.entries({
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
-  ...Object.fromEntries(['store', 'funpay', 'playerok', 'admin', 'broadcast', 'link', 'avatar'].map(name =>
+  ...Object.fromEntries(['store', 'funpay', 'playerok', 'admin', 'broadcast', 'link', 'avatar', ...productArt].map(name =>
     ['/art/' + name + '.jpg', ['art/' + name + '.jpg', 'image/jpeg']]))
 }).map(([path, [name, type]]) => [path, { type, data: readFileSync(new URL('./public/' + name, import.meta.url)) }]));
-const catalog = openCatalog(demo ? ':memory:' : process.env.DB_PATH || './data/catalog.sqlite', demo);
+const catalog = openCatalog(demo ? ':memory:' : process.env.DB_PATH || './data/catalog.sqlite');
 const controller = new AbortController();
+const journalCleanup = demo ? undefined : setInterval(() => catalog.journal.purge(), 60 * 60 * 1000).unref();
 const api = demo ? null : createTelegramApi(token, controller.signal);
 const shopRequest = createShopApi({ catalog, api, token, demo });
 const server = createServer(async (request, response) => {
@@ -73,6 +75,7 @@ let stopping = false;
 async function stop() {
   if (stopping) return;
   stopping = true;
+  clearInterval(journalCleanup);
   controller.abort();
   await Promise.all([new Promise(resolve => server.close(resolve)), botTask?.catch(() => {})]);
   catalog.close();

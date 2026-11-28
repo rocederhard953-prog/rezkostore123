@@ -37,19 +37,47 @@ function element(tag, className, text) {
   return node;
 }
 
-function picture(className, src) {
+function picture(className, src, alt = '') {
   const image = element('img', className);
-  image.alt = '';
+  image.alt = alt;
   image.src = src;
   return image;
+}
+
+function gallery(item) {
+  const entries = item.gallery ?? [[item.platform, 'Иллюстрация плагина']];
+  const figure = element('figure', 'product-gallery');
+  const image = picture('dialog-art product-art', '/art/' + entries[0][0] + '.jpg', entries[0][1]);
+  figure.append(image);
+  if (entries.length === 1) return figure;
+  const caption = element('figcaption', 'gallery-caption');
+  caption.setAttribute('aria-live', 'polite');
+  const controls = element('div', 'gallery-controls');
+  const previous = element('button', 'secondary', 'Назад');
+  const next = element('button', 'secondary', 'Далее');
+  let index = 0;
+  function sync() {
+    const [asset, label] = entries[index];
+    image.src = '/art/' + asset + '.jpg';
+    image.alt = label;
+    caption.textContent = (index + 1) + '/' + entries.length + ' · ' + label;
+    previous.disabled = index === 0;
+    next.disabled = index === entries.length - 1;
+  }
+  previous.addEventListener('click', () => { if (index > 0) { index--; sync(); } });
+  next.addEventListener('click', () => { if (index < entries.length - 1) { index++; sync(); } });
+  controls.append(previous, caption, next);
+  figure.append(controls);
+  sync();
+  return figure;
 }
 
 function showDetail(item) {
   const title = element('h2', '', item.title);
   title.id = 'dialog-title';
-  dialogContent.replaceChildren(picture('dialog-art', art[item.platform]),
-    title, element('p', '', item.description), element('p', '', platforms[item.platform] + ' · ' + item.price));
-  if (!demo) {
+  dialogContent.replaceChildren(title, gallery(item), element('p', '', item.description),
+    element('p', 'product-price', platforms[item.platform] + ' · ' + item.price));
+  if (item.hasOffer && !demo) {
     const buy = element('button', 'primary', 'Открыть лот на FunPay');
     const status = element('p');
     status.setAttribute('role', 'status');
@@ -61,7 +89,7 @@ function showDetail(item) {
         const result = await response.json();
         if ([401, 403, 503].includes(response.status)) return showGate(result);
         if (response.status === 404) {
-          status.textContent = 'Плагин больше не доступен.';
+          status.textContent = result.status === 'no-offer' ? 'Ссылка на покупку пока не добавлена.' : 'Товар больше не доступен.';
           return;
         }
         if (!response.ok || !result.url) throw new Error('offer');
@@ -82,7 +110,7 @@ function showDetail(item) {
     });
     dialogContent.append(element('p', '', 'Оформите и подтвердите заказ на FunPay. Цена и наличие указаны в лоте.'), buy, status);
   } else {
-    dialogContent.append(element('p', '', 'Демонстрационная карточка без ссылки на продажу.'));
+    dialogContent.append(element('p', '', 'Ссылка на покупку пока не добавлена.'));
   }
   dialog.showModal();
 }
@@ -90,9 +118,9 @@ function showDetail(item) {
 function render() {
   if (!loaded) return;
   const items = products.filter(item => filter === 'all' || item.platform === filter);
-  summary.textContent = demo ? 'Демонстрационный каталог' : 'Плагинов в разделе: ' + items.length;
+  summary.textContent = demo ? 'Демонстрационный каталог' : 'Товаров в разделе: ' + items.length;
   if (!items.length) {
-    cards.replaceChildren(element('p', 'empty', 'В этом разделе пока нет плагинов.'));
+    cards.replaceChildren(element('p', 'empty', 'В этом разделе пока нет товаров.'));
     return;
   }
   cards.replaceChildren(...items.map(item => {
@@ -106,7 +134,10 @@ function render() {
     footer.append(element('span', 'price', item.price), action);
     body.append(element('span', 'platform', platforms[item.platform]), element('h3', '', item.title),
       element('p', '', item.description), footer);
-    card.append(picture('card-art', art[item.platform]), body);
+    const thumbnail = item.gallery?.[0]?.[0];
+    const image = picture('card-art', thumbnail ? '/art/' + thumbnail + '.jpg' : art[item.platform]);
+    image.loading = 'lazy';
+    card.append(image, body);
     return card;
   }));
 }
