@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090f20">
+  <meta name="description" content="Каталог плагинов для FunPay и Playerok.">
+  <title>rezko store — плагины для FunPay и Playerok</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="header">
+    <div class="shell header-inner">
+      <a class="brand" href="#" aria-label="rezko store, на главную">
+        <span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <span>rezko <span class="brand-accent">store</span></span>
+      </a>
+      <button class="help-button" type="button" data-help><span aria-hidden="true">?</span> Как купить</button>
+    </div>
+  </header>
+  <main class="shell">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-content">
+        <div class="platforms"><span>FunPay</span><span>Playerok</span></div>
+        <h1 id="hero-title">Плагины для<br> маркетплейсов</h1>
+        <p>Инструменты для продавцов на FunPay и Playerok. Выберите плагин и откройте его лот на FunPay.</p>
+        <a class="primary" href="#catalog">Смотреть каталог</a>
+      </div>
+      <div class="hero-art" aria-hidden="true">
+        <img src="/art/store.jpg" alt="">
+      </div>
+    </section>
+    <section id="catalog" class="catalog" aria-labelledby="catalog-title">
+      <div class="section-header">
+        <div><h2 id="catalog-title">Каталог</h2><p id="summary" aria-live="polite">Загрузка каталога…</p></div>
+        <div class="filters" role="group" aria-label="Платформа">
+          <button type="button" data-filter="all" aria-pressed="true">Все</button>
+          <button type="button" data-filter="funpay" aria-pressed="false">FunPay</button>
+          <button type="button" data-filter="playerok" aria-pressed="false">Playerok</button>
+        </div>
+      </div>
+      <div id="cards" class="cards"></div>
+    </section>
+    <section class="how" aria-labelledby="how-title">
+      <h2 id="how-title">Как проходит покупка</h2>
+      <ol class="steps">
+        <li><span>1</span><div><strong>Откройте лот</strong><small>Кнопка в карточке ведёт на FunPay.</small></div></li>
+        <li><span>2</span><div><strong>Оплатите и получите</strong><small>Плагин передаётся через заказ на FunPay.</small></div></li>
+        <li><span>3</span><div><strong>Подтвердите сделку</strong><small>После получения подтвердите заказ на FunPay.</small></div></li>
+      </ol>
+    </section>
+  </main>
+  <footer class="footer shell"><span>rezko store</span><span>Покупки через FunPay</span></footer>
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <button class="close" type="button" aria-label="Закрыть">×</button>
+    <div id="dialog-content"></div>
+  </dialog>
+  <noscript><p class="shell">Для просмотра карточек включите JavaScript.</p></noscript>
+</body>
+</html>
