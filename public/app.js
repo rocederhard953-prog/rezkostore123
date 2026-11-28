@@ -11,12 +11,24 @@ const summary = document.querySelector('#summary');
 const filters = [...document.querySelectorAll('[data-filter]')];
 const dialog = document.querySelector('#dialog');
 const dialogContent = document.querySelector('#dialog-content');
+const shop = document.querySelector('#shop');
+const gate = document.querySelector('#gate');
+const gateTitle = document.querySelector('#gate-title');
+const gateMessage = document.querySelector('#gate-message');
+const gateActions = document.querySelector('#gate-actions');
+const help = document.querySelector('[data-help]');
 const art = { funpay: '/art/funpay.jpg', playerok: '/art/playerok.jpg' };
 const platforms = { funpay: 'FunPay', playerok: 'Playerok' };
 let products = [];
 let demo = false;
 let filter = 'all';
 let loaded = false;
+let requestId = 0;
+let initialLot = new URLSearchParams(location.search).get('lot');
+
+function headers() {
+  return telegram?.initData ? { Authorization: 'tma ' + telegram.initData } : {};
+}
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -37,18 +49,38 @@ function showDetail(item) {
   title.id = 'dialog-title';
   dialogContent.replaceChildren(picture('dialog-art', art[item.platform]),
     title, element('p', '', item.description), element('p', '', platforms[item.platform] + ' · ' + item.price));
-  if (item.url) {
-    const link = element('a', 'primary', 'Открыть лот на FunPay');
-    link.href = item.url;
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    if (telegram?.platform && telegram.platform !== 'unknown') {
-      link.addEventListener('click', event => {
-        event.preventDefault();
-        try { telegram.openLink(link.href); } catch { window.open(link.href, '_blank', 'noopener,noreferrer'); }
-      });
-    }
-    dialogContent.append(element('p', '', 'Оформите и подтвердите заказ на FunPay. Цена и наличие указаны в лоте.'), link);
+  if (!demo) {
+    const buy = element('button', 'primary', 'Открыть лот на FunPay');
+    const status = element('p');
+    status.setAttribute('role', 'status');
+    buy.type = 'button';
+    buy.addEventListener('click', async () => {
+      buy.disabled = true;
+      try {
+        const response = await fetch('/api/offer/' + encodeURIComponent(item.id), { headers: headers() });
+        const result = await response.json();
+        if ([401, 403, 503].includes(response.status)) return showGate(result);
+        if (response.status === 404) {
+          status.textContent = 'Плагин больше не доступен.';
+          return;
+        }
+        if (!response.ok || !result.url) throw new Error('offer');
+        try {
+          telegram.openLink(result.url);
+        } catch {
+          const link = element('a', 'primary', 'Перейти на FunPay');
+          link.href = result.url;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          buy.replaceWith(link);
+        }
+      } catch {
+        status.textContent = 'Не удалось открыть лот. Попробуйте ещё раз.';
+      } finally {
+        buy.disabled = false;
+      }
+    });
+    dialogContent.append(element('p', '', 'Оформите и подтвердите заказ на FunPay. Цена и наличие указаны в лоте.'), buy, status);
   } else {
     dialogContent.append(element('p', '', 'Демонстрационная карточка без ссылки на продажу.'));
   }
@@ -87,7 +119,7 @@ for (const button of filters) {
   });
 }
 
-document.querySelector('[data-help]').addEventListener('click', () => {
+help.addEventListener('click', () => {
   const title = element('h2', '', 'Как проходит покупка');
   title.id = 'dialog-title';
   const steps = document.querySelector('.steps').cloneNode(true);
@@ -103,20 +135,71 @@ dialog.addEventListener('click', event => {
       event.clientY < bounds.top || event.clientY > bounds.bottom) dialog.close();
 });
 
+function showGate({ status, missing = [] }) {
+  const copy = {
+    subscribe: ['Подпишитесь на каналы', 'Вступите в каналы ниже, затем проверьте подписку.'],
+    setup: ['Скоро открытие', 'Магазин пока готовится к запуску.'],
+    telegram: ['Откройте в Telegram', 'Запустите Mini App из меню бота. Если витрина уже открыта, закройте её и откройте снова.'],
+    retry: ['Список обновился', 'Проверьте подписку ещё раз.'],
+    unavailable: ['Проверка недоступна', 'Попробуйте ещё раз через несколько секунд.']
+  };
+  const [title, message] = copy[status] ?? copy.unavailable;
+  shop.hidden = true;
+  help.hidden = true;
+  gate.hidden = false;
+  loaded = false;
+  products = [];
+  cards.replaceChildren();
+  if (dialog.open) dialog.close();
+  gateTitle.textContent = title;
+  gateMessage.textContent = message;
+  gateActions.replaceChildren();
+  for (const channel of missing) {
+    const link = element('a', 'secondary', channel.title);
+    link.href = channel.url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    if (telegram?.openTelegramLink) {
+      link.addEventListener('click', event => {
+        try {
+          telegram.openTelegramLink(channel.url);
+          event.preventDefault();
+        } catch {}
+      });
+    }
+    gateActions.append(link);
+  }
+  if (status !== 'telegram' && status !== 'setup') {
+    const retry = element('button', 'primary', status === 'subscribe' ? 'Проверить подписку' : 'Проверить снова');
+    retry.addEventListener('click', () => {
+      retry.disabled = true;
+      load().finally(() => { retry.disabled = false; });
+    });
+    gateActions.append(retry);
+  }
+}
+
 async function load() {
+  const current = ++requestId;
   try {
-    const response = await fetch('/api/catalog');
+    const response = await fetch('/api/catalog', { headers: headers() });
+    const result = await response.json();
+    if (current !== requestId) return;
+    if ([401, 403, 503].includes(response.status)) return showGate(result);
     if (!response.ok) throw new Error('catalog');
-    ({ products, demo } = await response.json());
+    ({ products, demo } = result);
+    shop.hidden = false;
+    help.hidden = false;
+    gate.hidden = true;
     loaded = true;
     render();
-  } catch {
-    if (!loaded) {
-      summary.textContent = 'Каталог сейчас недоступен';
-      const retry = element('button', 'secondary', 'Повторить');
-      retry.addEventListener('click', load, { once: true });
-      cards.replaceChildren(retry);
+    if (initialLot) {
+      const item = products.find(product => product.id === initialLot);
+      initialLot = null;
+      if (item && !dialog.open) showDetail(item);
     }
+  } catch {
+    if (current === requestId) showGate({ status: 'unavailable' });
   }
 }
 document.addEventListener('visibilitychange', () => {

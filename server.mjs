@@ -1,7 +1,8 @@
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { openCatalog } from './lib/catalog.mjs';
-import { runBot } from './lib/bot.mjs';
+import { createTelegramApi, runBot } from './lib/bot.mjs';
+import { createShopApi } from './lib/shop-api.mjs';
 
 const demo = process.argv.includes('--demo');
 const { BOT_TOKEN: token, WEBAPP_URL: webappUrl, DOMAIN, ADMIN_IDS = '', HOST = '127.0.0.1', PORT = '3000' } = process.env;
@@ -20,11 +21,14 @@ const assets = new Map(Object.entries({
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
-  ...Object.fromEntries(['store', 'funpay', 'playerok', 'admin', 'broadcast', 'link'].map(name =>
+  ...Object.fromEntries(['store', 'funpay', 'playerok', 'admin', 'broadcast', 'link', 'avatar'].map(name =>
     ['/art/' + name + '.jpg', ['art/' + name + '.jpg', 'image/jpeg']]))
 }).map(([path, [name, type]]) => [path, { type, data: readFileSync(new URL('./public/' + name, import.meta.url)) }]));
 const catalog = openCatalog(demo ? ':memory:' : process.env.DB_PATH || './data/catalog.sqlite', demo);
-const server = createServer((request, response) => {
+const controller = new AbortController();
+const api = demo ? null : createTelegramApi(token, controller.signal);
+const shopRequest = createShopApi({ catalog, api, token, demo });
+const server = createServer(async (request, response) => {
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   response.setHeader('Cache-Control', 'no-store');
@@ -34,10 +38,10 @@ const server = createServer((request, response) => {
     return;
   }
   const pathname = request.url?.split('?')[0];
-  if (pathname === '/api/catalog') {
+  if (pathname?.startsWith('/api/')) {
     try {
-      const data = JSON.stringify({ demo, products: catalog.list() });
-      response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }).end(data);
+      const [code, body] = await shopRequest(pathname, request.headers.authorization);
+      response.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(body));
     } catch (error) {
       console.error(error.message);
       response.writeHead(500).end();
@@ -49,13 +53,12 @@ const server = createServer((request, response) => {
   response.writeHead(200, { 'Content-Type': asset.type }).end(asset.data);
 });
 
-const controller = new AbortController();
 let botTask;
 server.listen(Number(PORT), HOST, () => {
   console.log('Витрина: http://' + HOST + ':' + PORT);
   if (!demo) {
     if (!adminIds.size) console.log('Отправьте боту /id, затем укажите свой ID в ADMIN_IDS и перезапустите сервер.');
-    botTask = runBot({ token, catalog, webappUrl: siteUrl.href, adminIds, signal: controller.signal });
+    botTask = runBot({ api, catalog, webappUrl: siteUrl.href, adminIds, signal: controller.signal });
     botTask.catch(error => {
       if (!controller.signal.aborted) {
         console.error(error.message);
@@ -71,8 +74,7 @@ async function stop() {
   if (stopping) return;
   stopping = true;
   controller.abort();
-  server.close();
-  await botTask?.catch(() => {});
+  await Promise.all([new Promise(resolve => server.close(resolve)), botTask?.catch(() => {})]);
   catalog.close();
 }
 process.on('SIGINT', stop);
