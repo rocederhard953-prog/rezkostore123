@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { openCatalog } from './lib/catalog.mjs';
 import { createTelegramApi, runBot } from './lib/bot.mjs';
 import { createShopApi } from './lib/shop-api.mjs';
+import { createPurchase } from './lib/purchase.mjs';
 import { productArt } from './lib/products.mjs';
 
 const demo = process.argv.includes('--demo');
@@ -29,7 +30,14 @@ const catalog = openCatalog(demo ? ':memory:' : process.env.DB_PATH || './data/c
 const controller = new AbortController();
 const journalCleanup = demo ? undefined : setInterval(() => catalog.journal.purge(), 60 * 60 * 1000).unref();
 const api = demo ? null : createTelegramApi(token, controller.signal);
-const shopRequest = createShopApi({ catalog, api, token, demo });
+const purchase = demo ? null : createPurchase({ catalog, api, token });
+const shopRequest = createShopApi({ catalog, api, token, demo, purchase });
+const buyErrors = {
+  403: ['Нужна подписка', 'Вернитесь в Telegram, подпишитесь на обязательные каналы и снова нажмите «Купить».'],
+  404: ['Лот недоступен', 'Откройте каталог в Telegram и проверьте, доступен ли товар.'],
+  410: ['Ссылка устарела', 'Вернитесь в Telegram и откройте карточку товара заново.'],
+  503: ['Проверка недоступна', 'Попробуйте открыть лот ещё раз через несколько секунд.']
+};
 const server = createServer(async (request, response) => {
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -40,6 +48,22 @@ const server = createServer(async (request, response) => {
     return;
   }
   const pathname = request.url?.split('?')[0];
+  if (pathname?.startsWith('/buy/')) {
+    let code = 404;
+    let redirect;
+    try {
+      if (purchase) [code, redirect] = await purchase.resolve(pathname);
+    } catch {
+      code = 503;
+    }
+    response.setHeader('Referrer-Policy', 'no-referrer');
+    if (code === 302) return response.writeHead(code, { Location: redirect.location }).end();
+    const [title, note] = buyErrors[code] ?? buyErrors[503];
+    return response.writeHead(code, { 'Content-Type': 'text/html; charset=utf-8' }).end(
+      '<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
+      '<title>' + title + ' — rezko store</title><link rel="stylesheet" href="/style.css">' +
+      '<main class="shell"><section class="gate"><h1>' + title + '</h1><p>' + note + '</p></section></main></html>');
+  }
   if (pathname?.startsWith('/api/')) {
     try {
       const [code, body] = await shopRequest(pathname, request.headers.authorization);
@@ -60,7 +84,7 @@ server.listen(Number(PORT), HOST, () => {
   console.log('Витрина: http://' + HOST + ':' + PORT);
   if (!demo) {
     if (!adminIds.size) console.log('Отправьте боту /id, затем укажите свой ID в ADMIN_IDS и перезапустите сервер.');
-    botTask = runBot({ api, catalog, webappUrl: siteUrl.href, adminIds, signal: controller.signal });
+    botTask = runBot({ api, catalog, webappUrl: siteUrl.href, adminIds, purchase, signal: controller.signal });
     botTask.catch(error => {
       if (!controller.signal.aborted) {
         console.error(error.message);

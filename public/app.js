@@ -2,8 +2,10 @@ const telegram = globalThis.Telegram?.WebApp;
 if (telegram?.platform && telegram.platform !== 'unknown') {
   telegram.ready();
   telegram.expand();
-  telegram.setHeaderColor?.('#090f20');
-  telegram.setBackgroundColor?.('#090f20');
+  try {
+    telegram.setHeaderColor?.('#090f20');
+    telegram.setBackgroundColor?.('#090f20');
+  } catch {}
 }
 
 const cards = document.querySelector('#cards');
@@ -17,7 +19,8 @@ const gateTitle = document.querySelector('#gate-title');
 const gateMessage = document.querySelector('#gate-message');
 const gateActions = document.querySelector('#gate-actions');
 const help = document.querySelector('[data-help]');
-const art = { funpay: '/art/funpay.jpg', playerok: '/art/playerok.jpg' };
+const refresh = document.querySelector('[data-refresh]');
+const slides = new Map();
 const platforms = { funpay: 'FunPay', playerok: 'Playerok' };
 let products = [];
 let demo = false;
@@ -47,72 +50,72 @@ function picture(className, src, alt = '') {
 function gallery(item) {
   const entries = item.gallery ?? [[item.platform, 'Иллюстрация плагина']];
   const figure = element('figure', 'product-gallery');
-  const image = picture('dialog-art product-art', '/art/' + entries[0][0] + '.jpg', entries[0][1]);
+  const image = picture('product-art', '/art/' + entries[0][0] + '.jpg', entries[0][1]);
+  image.loading = 'lazy';
   figure.append(image);
   if (entries.length === 1) return figure;
-  const caption = element('figcaption', 'gallery-caption');
+  const caption = element('span', 'gallery-caption');
   caption.setAttribute('aria-live', 'polite');
   const controls = element('div', 'gallery-controls');
   const previous = element('button', 'secondary', 'Назад');
   const next = element('button', 'secondary', 'Далее');
-  let index = 0;
+  let index = Math.min(slides.get(item.id) ?? 0, entries.length - 1);
   function sync() {
     const [asset, label] = entries[index];
     image.src = '/art/' + asset + '.jpg';
     image.alt = label;
     caption.textContent = (index + 1) + '/' + entries.length + ' · ' + label;
+    slides.set(item.id, index);
     previous.disabled = index === 0;
     next.disabled = index === entries.length - 1;
   }
-  previous.addEventListener('click', () => { if (index > 0) { index--; sync(); } });
-  next.addEventListener('click', () => { if (index < entries.length - 1) { index++; sync(); } });
+  function move(delta) {
+    const position = index + delta;
+    if (position < 0 || position >= entries.length) return;
+    index = position;
+    sync();
+  }
+  previous.addEventListener('click', () => move(-1));
+  next.addEventListener('click', () => move(1));
+  let touchStart;
+  image.addEventListener('touchstart', event => {
+    touchStart = event.touches.length === 1 ? event.touches[0] : null;
+  }, { passive: true });
+  image.addEventListener('touchend', event => {
+    if (!touchStart) return;
+    const end = event.changedTouches[0];
+    const dx = end.clientX - touchStart.clientX;
+    const dy = end.clientY - touchStart.clientY;
+    if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.3) move(dx < 0 ? 1 : -1);
+    touchStart = null;
+  }, { passive: true });
   controls.append(previous, caption, next);
   figure.append(controls);
   sync();
   return figure;
 }
 
-function showDetail(item) {
-  const title = element('h2', '', item.title);
-  title.id = 'dialog-title';
-  dialogContent.replaceChildren(title, gallery(item), element('p', '', item.description),
-    element('p', 'product-price', platforms[item.platform] + ' · ' + item.price));
-  if (item.hasOffer && !demo) {
-    const buy = element('button', 'primary', 'Открыть лот на FunPay');
-    const status = element('p');
-    status.setAttribute('role', 'status');
-    buy.type = 'button';
-    buy.addEventListener('click', async () => {
-      buy.disabled = true;
-      try {
-        const response = await fetch('/api/offer/' + encodeURIComponent(item.id), { headers: headers() });
-        const result = await response.json();
-        if ([401, 403, 503].includes(response.status)) return showGate(result);
-        if (response.status === 404) {
-          status.textContent = result.status === 'no-offer' ? 'Ссылка на покупку пока не добавлена.' : 'Товар больше не доступен.';
-          return;
-        }
-        if (!response.ok || !result.url) throw new Error('offer');
-        try {
-          telegram.openLink(result.url);
-        } catch {
-          const link = element('a', 'primary', 'Перейти на FunPay');
-          link.href = result.url;
-          link.target = '_blank';
-          link.rel = 'noopener noreferrer';
-          buy.replaceWith(link);
-        }
-      } catch {
-        status.textContent = 'Не удалось открыть лот. Попробуйте ещё раз.';
-      } finally {
-        buy.disabled = false;
-      }
-    });
-    dialogContent.append(element('p', '', 'Оформите и подтвердите заказ на FunPay. Цена и наличие указаны в лоте.'), buy, status);
-  } else {
-    dialogContent.append(element('p', '', 'Ссылка на покупку пока не добавлена.'));
+function buyButton(item) {
+  if (!item.buyPath) {
+    const unavailable = element('button', 'primary', 'Купить');
+    unavailable.type = 'button';
+    unavailable.disabled = true;
+    return unavailable;
   }
-  dialog.showModal();
+  const link = element('a', 'primary', 'Купить');
+  link.href = item.buyPath;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  link.setAttribute('aria-label', 'Купить ' + item.title + ' на FunPay');
+  if (telegram?.platform && telegram.platform !== 'unknown' && telegram.openLink) {
+    link.addEventListener('click', event => {
+      try {
+        telegram.openLink(link.href);
+        event.preventDefault();
+      } catch {}
+    });
+  }
+  return link;
 }
 
 function render() {
@@ -125,19 +128,14 @@ function render() {
   }
   cards.replaceChildren(...items.map(item => {
     const card = element('article', 'card');
+    card.id = 'lot-' + item.id;
     const body = element('div', 'card-body');
     const footer = element('div', 'card-footer');
-    const action = element('button', 'secondary', 'Подробнее');
-    action.type = 'button';
-    action.setAttribute('aria-label', 'Подробнее: ' + item.title);
-    action.addEventListener('click', () => showDetail(item));
-    footer.append(element('span', 'price', item.price), action);
+    footer.append(element('span', 'price', item.price), buyButton(item));
+    if (!item.buyPath) footer.append(element('small', 'purchase-note', 'Лот ещё не добавлен'));
     body.append(element('span', 'platform', platforms[item.platform]), element('h3', '', item.title),
-      element('p', '', item.description), footer);
-    const thumbnail = item.gallery?.[0]?.[0];
-    const image = picture('card-art', thumbnail ? '/art/' + thumbnail + '.jpg' : art[item.platform]);
-    image.loading = 'lazy';
-    card.append(image, body);
+      footer, element('p', '', item.description));
+    card.append(gallery(item), body);
     return card;
   }));
 }
@@ -225,9 +223,9 @@ async function load() {
     loaded = true;
     render();
     if (initialLot) {
-      const item = products.find(product => product.id === initialLot);
+      const targetCard = document.getElementById('lot-' + initialLot);
       initialLot = null;
-      if (item && !dialog.open) showDetail(item);
+      targetCard?.scrollIntoView({ block: 'center' });
     }
   } catch {
     if (current === requestId) showGate({ status: 'unavailable' });
@@ -235,5 +233,10 @@ async function load() {
 }
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) load();
+});
+telegram?.onEvent?.('activated', () => load());
+refresh.addEventListener('click', async () => {
+  refresh.disabled = true;
+  try { await load(); } finally { refresh.disabled = false; }
 });
 load();

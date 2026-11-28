@@ -43,10 +43,13 @@
     <section id="catalog" class="catalog" aria-labelledby="catalog-title">
       <div class="section-header">
         <div><h2 id="catalog-title">Каталог</h2><p id="summary" aria-live="polite">Загрузка каталога…</p></div>
-        <div class="filters" role="group" aria-label="Платформа">
-          <button type="button" data-filter="all" aria-pressed="true">Все</button>
-          <button type="button" data-filter="funpay" aria-pressed="false">FunPay</button>
-          <button type="button" data-filter="playerok" aria-pressed="false">Playerok</button>
+        <div class="catalog-tools">
+          <div class="filters" role="group" aria-label="Платформа">
+            <button type="button" data-filter="all" aria-pressed="true">Все</button>
+            <button type="button" data-filter="funpay" aria-pressed="false">FunPay</button>
+            <button type="button" data-filter="playerok" aria-pressed="false">Playerok</button>
+          </div>
+          <button type="button" class="refresh" data-refresh>Обновить</button>
         </div>
       </div>
       <div id="cards" class="cards"></div>
