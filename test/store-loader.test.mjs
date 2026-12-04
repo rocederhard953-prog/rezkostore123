@@ -7,6 +7,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { botHandler, createTelegramApi } from '../lib/bot.mjs';
 import { openCatalog } from '../lib/catalog.mjs';
 import { deliverBroadcast } from '../lib/audience.mjs';
+import { createPanel } from '../lib/panel.mjs';
+import { createPurchase } from '../lib/purchase.mjs';
 
 const user = id => ({ id, is_bot: false });
 const incoming = (id, fields) => ({ chat: { id, type: 'private' }, message_id: 8, date: 1, from: user(id), ...fields });
@@ -135,4 +137,59 @@ test('Telegram network diagnostics show the failure code without the request URL
     error.networkError && error.message.includes('ENETUNREACH') && !error.message.includes('token'));
   mocked.mock.mockImplementation(async () => { throw new DOMException('timeout', 'TimeoutError'); });
   await assert.rejects(api('getUpdates', {}), error => error.timeout && /истекло время/.test(error.message));
+});
+
+test('a stale Telegram cover is replaced even if editing the old photo is rejected', async () => {
+  const catalog = openCatalog(':memory:');
+  try {
+    catalog.access.panelSave(7, 10, 'store');
+    const calls = [];
+    const api = async (method, body) => {
+      calls.push([method, body]);
+      if (method === 'editMessageMedia') throw Object.assign(new Error('photo edit rejected'), { status: 400 });
+      if (method === 'sendPhoto') return { message_id: 11 };
+      if (method === 'getChatMember') return { status: 'member' };
+    };
+    const bot = botHandler({ api, catalog, webappUrl: 'https://rezko.example/', adminIds: new Set(['7']), botUserId: 99 });
+    const display = createPanel(api, catalog.access, catalog.journal, 'https://rezko.example/');
+    await display(7, 'Test', [], 'store-menu');
+    assert.deepEqual(calls.map(([method]) => method), ['editMessageMedia', 'sendPhoto', 'editMessageReplyMarkup']);
+    assert.match(calls[1][1].photo, /\/art\/store-menu\.jpg$/);
+    assert.equal(catalog.access.panel(7).art, 'image:store-menu');
+    calls.length = 0;
+    catalog.access.save('main', channel);
+    await bot({ callback_query: { id: 'h', from: user(7), data: 'home', message: incoming(7, { message_id: 11 }) } });
+    const keyboard = calls.find(([method]) => method === 'editMessageCaption')[1];
+    assert(!/хостинг|хранятся сообщения/i.test(keyboard.caption));
+    assert(!keyboard.reply_markup.inline_keyboard.flat().some(button => ['privacy', 'help'].includes(button.callback_data)));
+  } finally { catalog.close(); }
+});
+
+test('a legacy listing is absent from both catalogs and old purchase links while data is retained', async () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'rezko-retired-')), 'store.sqlite');
+  const id = 'funpay-cardinal-hosting';
+  const initial = openCatalog(path);
+  initial.close();
+  const db = new DatabaseSync(path);
+  db.prepare('INSERT INTO lots VALUES (?,?,?,?,?,?,?)')
+    .run(id, 'funpay', 'Old listing', '75 ₽', 'https://funpay.com/lots/offer?id=123', 'Previous description', 1);
+  db.close();
+  const catalog = openCatalog(path);
+  try {
+    catalog.access.save('main', channel);
+    assert.equal(catalog.get(id), undefined);
+    assert(!catalog.list().some(item => item.id === id));
+    assert(!catalog.all().some(item => item.id === id));
+    assert.equal(catalog.show(id, true), false);
+    const purchase = createPurchase({ token: 'test', catalog, api: async () => ({ status: 'member' }) });
+    const [status] = await purchase.resolve(purchase.link(7, id));
+    assert.equal(status, 404);
+    const raw = new DatabaseSync(path);
+    assert.equal(raw.prepare('SELECT url FROM lots WHERE id=?').get(id).url, 'https://funpay.com/lots/offer?id=123');
+    raw.close();
+  } finally {
+    catalog.close();
+    unlinkSync(path);
+    rmdirSync(dirname(path));
+  }
 });

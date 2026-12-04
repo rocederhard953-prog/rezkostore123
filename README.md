@@ -58,7 +58,6 @@ Telegram требует Stars для продажи цифровых товар�
 
 | Код | Товар | Цена |
 | --- | --- | --- |
-| `funpay-cardinal-hosting` | Хостинг для FunPay Cardinal | 75 ₽ |
 | `autosmm-4` | AutoSmm 4.0 | 100 ₽ |
 | `autosteam-rent` | AutoSteam Rent | 100 ₽ |
 
