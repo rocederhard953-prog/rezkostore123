@@ -114,6 +114,9 @@ dialog h2 { margin: 0 2.4rem .85rem 0; font-size: 1.56rem; overflow-wrap: anywhe
 .dialog-steps { grid-template-columns: 1fr; margin-bottom: 0; }
 .detail-gallery { margin-bottom: .85rem; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .detail-description { margin: .8rem 0; }
+.help-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .9rem; }
+.installation-steps { padding-left: 1.45rem; color: var(--soft); line-height: 1.55; }
+.installation-steps li + li { margin-top: .7rem; }
 .gate {
   max-width: 470px; margin: clamp(1rem,6vh,4rem) auto; padding: 1.1rem 1.2rem 1.5rem;
   text-align: center; border: 1px solid var(--line); border-radius: 17px; background: var(--surface);

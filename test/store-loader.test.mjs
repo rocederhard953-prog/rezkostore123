@@ -101,3 +101,27 @@ test('migration updates the standard card without changing its link, price, or v
     rmdirSync(dirname(path));
   }
 });
+
+test('installation links to the loader and order support works before channel access', async () => {
+  const catalog = openCatalog(':memory:');
+  try {
+    const calls = [];
+    const api = async (method, payload) => {
+      calls.push([method, payload]);
+      if (method === 'sendPhoto') return { message_id: 12 };
+      if (method === 'getChatMember') return { status: 'member' };
+    };
+    const bot = botHandler({ api, catalog, webappUrl: 'https://rezko.example/', adminIds: new Set(), botUserId: 99 });
+    const click = data => bot({ callback_query: { id: 'help', from: user(8), data, message: incoming(8, { message_id: 12 }) } });
+    await click('order-support');
+    let panel = calls.at(-1)[1];
+    assert.match(panel.caption ?? panel.media?.caption ?? panel.text, /@xtozi/);
+    assert.equal(panel.reply_markup.inline_keyboard[0][0].url, 'https://t.me/xtozi');
+    assert(!calls.some(([method]) => method === 'getChatMember'));
+    catalog.access.save('main', channel);
+    await click('install');
+    panel = calls.at(-1)[1];
+    assert.match(panel.caption ?? panel.media?.caption ?? panel.text, /\/rezko/);
+    assert(panel.reply_markup.inline_keyboard.flat().some(button => button.callback_data === 'download-loader'));
+  } finally { catalog.close(); }
+});

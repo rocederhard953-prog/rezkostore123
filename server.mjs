@@ -23,6 +23,7 @@ const assets = new Map(Object.entries({
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/store-help.js': ['store-help.js', 'text/javascript; charset=utf-8'],
   ...Object.fromEntries(['store', 'funpay', 'playerok', 'admin', 'broadcast', 'link', 'avatar', ...productArt].map(name =>
     ['/art/' + name + '.jpg', ['art/' + name + '.jpg', 'image/jpeg']]))
 }).map(([path, [name, type]]) => [path, { type, data: readFileSync(new URL('./public/' + name, import.meta.url)) }]));

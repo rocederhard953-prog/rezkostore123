@@ -1,3 +1,5 @@
+import { installationSteps, supportDetails, supportHandle, supportUrl } from './store-help.js';
+
 const telegram = globalThis.Telegram?.WebApp;
 if (telegram?.platform && telegram.platform !== 'unknown') {
   telegram.ready();
@@ -153,8 +155,12 @@ function productDetails(item) {
   title.id = 'dialog-title';
   const art = gallery(item);
   art.classList.add('detail-gallery');
-  dialogContent.replaceChildren(title, art, element('p', 'detail-description', item.description), productActions(item));
-  dialog.showModal();
+  const links = element('div', 'help-actions');
+  if (['autosmm-4', 'autosteam-rent'].includes(item.id)) {
+    links.append(panelButton('Как установить', showInstallation));
+  }
+  links.append(panelButton('Проблема с заказом', showOrderSupport));
+  showDialog(title, art, element('p', 'detail-description', item.description), productActions(item), links);
 }
 
 function render(animate = false) {
@@ -186,13 +192,60 @@ for (const button of filters) {
   });
 }
 
+function panelButton(text, callback) {
+  const button = element('button', 'secondary', text);
+  button.type = 'button';
+  button.addEventListener('click', callback);
+  return button;
+}
+
+function showDialog(title, ...children) {
+  title.id = 'dialog-title';
+  if (dialog.open) {
+    dialogContent.replaceChildren(title, ...children);
+    title.tabIndex = -1;
+    title.focus();
+  } else {
+    dialogContent.replaceChildren(title, ...children);
+    dialog.showModal();
+  }
+}
+
+function showInstallation() {
+  const list = element('ol', 'installation-steps');
+  for (const step of installationSteps) list.append(element('li', '', step));
+  const actions = element('div', 'help-actions');
+  if (telegram?.platform && telegram.platform !== 'unknown' && telegram.close) {
+    actions.append(panelButton('Вернуться в бот', () => telegram.close()));
+  }
+  actions.append(panelButton('Проблема с заказом', showOrderSupport));
+  showDialog(element('h2', '', 'Как установить плагин'), list, actions);
+}
+
+function showOrderSupport() {
+  const link = element('a', 'primary', 'Написать ' + supportHandle);
+  link.href = supportUrl;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  if (telegram?.openTelegramLink) {
+    link.addEventListener('click', event => {
+      try {
+        telegram.openTelegramLink(link.href);
+        event.preventDefault();
+      } catch {}
+    });
+  }
+  showDialog(element('h2', '', 'Проблема с заказом'), element('p', 'detail-description', supportDetails), link);
+}
+
+document.querySelector('[data-order-support]').addEventListener('click', showOrderSupport);
 help.addEventListener('click', () => {
   const title = element('h2', '', 'Как проходит покупка');
-  title.id = 'dialog-title';
   const steps = document.querySelector('.steps').cloneNode(true);
   steps.classList.add('dialog-steps');
-  dialogContent.replaceChildren(picture('dialog-art', '/art/link.jpg'), title, steps);
-  dialog.showModal();
+  const actions = element('div', 'help-actions');
+  actions.append(panelButton('Как установить', showInstallation), panelButton('Проблема с заказом', showOrderSupport));
+  showDialog(title, picture('dialog-art', '/art/link.jpg'), steps, actions);
 });
 dialog.querySelector('.close').addEventListener('click', () => dialog.close());
 dialog.addEventListener('click', event => {
