@@ -4,7 +4,7 @@ import { mkdtempSync, rmdirSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { botHandler } from '../lib/bot.mjs';
+import { botHandler, createTelegramApi } from '../lib/bot.mjs';
 import { openCatalog } from '../lib/catalog.mjs';
 import { deliverBroadcast } from '../lib/audience.mjs';
 
@@ -124,4 +124,15 @@ test('installation links to the loader and order support works before channel ac
     assert.match(panel.caption ?? panel.media?.caption ?? panel.text, /\/rezko/);
     assert(panel.reply_markup.inline_keyboard.flat().some(button => button.callback_data === 'download-loader'));
   } finally { catalog.close(); }
+});
+
+test('Telegram network diagnostics show the failure code without the request URL', async t => {
+  const mocked = t.mock.method(globalThis, 'fetch', async () => {
+    throw new TypeError('request URL may contain a token', { cause: { code: 'ENETUNREACH' } });
+  });
+  const api = createTelegramApi('fake-token', new AbortController().signal);
+  await assert.rejects(api('getUpdates', {}), error =>
+    error.networkError && error.message.includes('ENETUNREACH') && !error.message.includes('token'));
+  mocked.mock.mockImplementation(async () => { throw new DOMException('timeout', 'TimeoutError'); });
+  await assert.rejects(api('getUpdates', {}), error => error.timeout && /истекло время/.test(error.message));
 });
