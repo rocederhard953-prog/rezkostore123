@@ -13,6 +13,10 @@ import { createPurchase } from '../lib/purchase.mjs';
 const user = id => ({ id, is_bot: false });
 const incoming = (id, fields) => ({ chat: { id, type: 'private' }, message_id: 8, date: 1, from: user(id), ...fields });
 const channel = { chat: '-1001', title: 'Канал', url: 'https://t.me/rezko_news' };
+const panelKeyboard = payload => payload instanceof FormData ? JSON.parse(payload.get('reply_markup')) : payload.reply_markup;
+const panelCaption = payload => payload instanceof FormData
+  ? payload.get('caption') ?? JSON.parse(payload.get('media')).caption
+  : payload.caption ?? payload.media?.caption ?? payload.text;
 
 test('only an admin publishes the buyer loader and the replacement survives restart', async () => {
   const path = join(mkdtempSync(join(tmpdir(), 'rezko-')), 'store.sqlite');
@@ -43,7 +47,7 @@ test('only an admin publishes the buyer loader and the replacement survives rest
     assert.equal(catalog.loader.current().version, bundled.version);
     downloaded = newFile;
     await file(7);
-    const confirmation = calls.flatMap(([, p]) => p.reply_markup?.inline_keyboard?.flat() ?? [])
+    const confirmation = calls.flatMap(([, p]) => panelKeyboard(p)?.inline_keyboard?.flat() ?? [])
       .find(button => button.callback_data?.startsWith('admin:loader-publish:'));
     assert(confirmation);
     assert.equal(catalog.loader.current().version, bundled.version);
@@ -117,14 +121,14 @@ test('installation links to the loader and order support works before channel ac
     const click = data => bot({ callback_query: { id: 'help', from: user(8), data, message: incoming(8, { message_id: 12 }) } });
     await click('order-support');
     let panel = calls.at(-1)[1];
-    assert.match(panel.caption ?? panel.media?.caption ?? panel.text, /@xtozi/);
-    assert.equal(panel.reply_markup.inline_keyboard[0][0].url, 'https://t.me/xtozi');
+    assert.match(panelCaption(panel), /@xtozi/);
+    assert.equal(panelKeyboard(panel).inline_keyboard[0][0].url, 'https://t.me/xtozi');
     assert(!calls.some(([method]) => method === 'getChatMember'));
     catalog.access.save('main', channel);
     await click('install');
     panel = calls.at(-1)[1];
-    assert.match(panel.caption ?? panel.media?.caption ?? panel.text, /\/rezko/);
-    assert(panel.reply_markup.inline_keyboard.flat().some(button => button.callback_data === 'download-loader'));
+    assert.match(panelCaption(panel), /\/rezko/);
+    assert(panelKeyboard(panel).inline_keyboard.flat().some(button => button.callback_data === 'download-loader'));
   } finally { catalog.close(); }
 });
 
@@ -151,10 +155,15 @@ test('a stale Telegram cover is replaced even if editing the old photo is reject
       if (method === 'getChatMember') return { status: 'member' };
     };
     const bot = botHandler({ api, catalog, webappUrl: 'https://rezko.example/', adminIds: new Set(['7']), botUserId: 99 });
-    const display = createPanel(api, catalog.access, catalog.journal, 'https://rezko.example/');
+    const display = createPanel(api, catalog.access, catalog.journal);
     await display(7, 'Test', [], 'store-menu');
     assert.deepEqual(calls.map(([method]) => method), ['editMessageMedia', 'sendPhoto', 'editMessageReplyMarkup']);
-    assert.match(calls[1][1].photo, /\/art\/store-menu\.jpg$/);
+    const edit = calls[0][1];
+    assert.equal(JSON.parse(edit.get('media')).media, 'attach://photo');
+    assert.equal(edit.get('photo').name, 'store-menu.jpg');
+    const photo = calls[1][1].get('photo');
+    assert.equal(photo.name, 'store-menu.jpg');
+    assert.deepEqual(new Uint8Array(await photo.slice(0, 3).arrayBuffer()), new Uint8Array([255, 216, 255]));
     assert.equal(catalog.access.panel(7).art, 'image:store-menu');
     calls.length = 0;
     catalog.access.save('main', channel);
