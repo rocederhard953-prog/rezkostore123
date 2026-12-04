@@ -3,8 +3,8 @@ if (telegram?.platform && telegram.platform !== 'unknown') {
   telegram.ready();
   telegram.expand();
   try {
-    telegram.setHeaderColor?.('#090f20');
-    telegram.setBackgroundColor?.('#090f20');
+    telegram.setHeaderColor?.('#080808');
+    telegram.setBackgroundColor?.('#080808');
   } catch {}
 }
 
@@ -50,21 +50,35 @@ function picture(className, src, alt = '') {
 function gallery(item) {
   const entries = item.gallery ?? [[item.platform, 'Иллюстрация плагина']];
   const figure = element('figure', 'product-gallery');
-  const image = picture('product-art', '/art/' + entries[0][0] + '.jpg', entries[0][1]);
-  image.loading = 'lazy';
-  figure.append(image);
-  if (entries.length === 1) return figure;
+  const frame = element('div', 'gallery-image');
+  let index = Math.min(slides.get(item.id) ?? 0, entries.length - 1);
+  const photos = entries.map(([asset, label], position) => {
+    const image = picture('product-art', '/art/' + asset + '.jpg', label);
+    image.loading = position === index ? 'eager' : 'lazy';
+    image.decoding = 'async';
+    frame.append(image);
+    return image;
+  });
+  figure.append(frame);
+  if (entries.length === 1) {
+    photos[0].classList.add('active');
+    return figure;
+  }
   const caption = element('span', 'gallery-caption');
   caption.setAttribute('aria-live', 'polite');
   const controls = element('div', 'gallery-controls');
-  const previous = element('button', 'secondary', 'Назад');
-  const next = element('button', 'secondary', 'Далее');
-  let index = Math.min(slides.get(item.id) ?? 0, entries.length - 1);
+  const previous = element('button', 'secondary', '←');
+  const next = element('button', 'secondary', '→');
+  previous.type = next.type = 'button';
+  previous.setAttribute('aria-label', 'Предыдущее фото');
+  next.setAttribute('aria-label', 'Следующее фото');
   function sync() {
-    const [asset, label] = entries[index];
-    image.src = '/art/' + asset + '.jpg';
-    image.alt = label;
-    caption.textContent = (index + 1) + '/' + entries.length + ' · ' + label;
+    photos.forEach((photo, position) => {
+      if (position === index) photo.loading = 'eager';
+      photo.classList.toggle('active', position === index);
+      photo.setAttribute('aria-hidden', String(position !== index));
+    });
+    caption.textContent = (index + 1) + ' / ' + entries.length + ' · ' + entries[index][1];
     slides.set(item.id, index);
     previous.disabled = index === 0;
     next.disabled = index === entries.length - 1;
@@ -78,10 +92,10 @@ function gallery(item) {
   previous.addEventListener('click', () => move(-1));
   next.addEventListener('click', () => move(1));
   let touchStart;
-  image.addEventListener('touchstart', event => {
+  frame.addEventListener('touchstart', event => {
     touchStart = event.touches.length === 1 ? event.touches[0] : null;
   }, { passive: true });
-  image.addEventListener('touchend', event => {
+  frame.addEventListener('touchend', event => {
     if (!touchStart) return;
     const end = event.changedTouches[0];
     const dx = end.clientX - touchStart.clientX;
@@ -89,6 +103,7 @@ function gallery(item) {
     if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.3) move(dx < 0 ? 1 : -1);
     touchStart = null;
   }, { passive: true });
+  frame.addEventListener('touchcancel', () => { touchStart = null; });
   controls.append(previous, caption, next);
   figure.append(controls);
   sync();
@@ -118,10 +133,35 @@ function buyButton(item) {
   return link;
 }
 
-function render() {
+function productActions(item, details = false) {
+  const footer = element('div', 'card-footer');
+  footer.append(element('span', 'price', item.price));
+  if (details) {
+    const button = element('button', 'secondary', 'Подробнее');
+    button.type = 'button';
+    button.setAttribute('aria-label', 'Подробнее о ' + item.title);
+    button.addEventListener('click', () => productDetails(item));
+    footer.append(button);
+  }
+  footer.append(buyButton(item));
+  if (!item.buyPath) footer.append(element('small', 'purchase-note', 'Лот пока недоступен'));
+  return footer;
+}
+
+function productDetails(item) {
+  const title = element('h2', '', item.title);
+  title.id = 'dialog-title';
+  const art = gallery(item);
+  art.classList.add('detail-gallery');
+  dialogContent.replaceChildren(title, art, element('p', 'detail-description', item.description), productActions(item));
+  dialog.showModal();
+}
+
+function render(animate = false) {
   if (!loaded) return;
   const items = products.filter(item => filter === 'all' || item.platform === filter);
-  summary.textContent = demo ? 'Демонстрационный каталог' : 'Товаров в разделе: ' + items.length;
+  summary.textContent = demo ? 'Демонстрационный режим' : 'Товаров: ' + items.length;
+  cards.classList.toggle('enter', animate);
   if (!items.length) {
     cards.replaceChildren(element('p', 'empty', 'В этом разделе пока нет товаров.'));
     return;
@@ -130,11 +170,8 @@ function render() {
     const card = element('article', 'card');
     card.id = 'lot-' + item.id;
     const body = element('div', 'card-body');
-    const footer = element('div', 'card-footer');
-    footer.append(element('span', 'price', item.price), buyButton(item));
-    if (!item.buyPath) footer.append(element('small', 'purchase-note', 'Лот ещё не добавлен'));
     body.append(element('span', 'platform', platforms[item.platform]), element('h3', '', item.title),
-      footer, element('p', '', item.description));
+      element('p', 'card-description', item.description), productActions(item, true));
     card.append(gallery(item), body);
     return card;
   }));
@@ -142,6 +179,7 @@ function render() {
 
 for (const button of filters) {
   button.addEventListener('click', () => {
+    if (filter === button.dataset.filter) return;
     filter = button.dataset.filter;
     for (const option of filters) option.setAttribute('aria-pressed', String(option === button));
     render();

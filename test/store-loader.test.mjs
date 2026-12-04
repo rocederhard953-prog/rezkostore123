@@ -1,0 +1,103 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmdirSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { botHandler } from '../lib/bot.mjs';
+import { openCatalog } from '../lib/catalog.mjs';
+import { deliverBroadcast } from '../lib/audience.mjs';
+
+const user = id => ({ id, is_bot: false });
+const incoming = (id, fields) => ({ chat: { id, type: 'private' }, message_id: 8, date: 1, from: user(id), ...fields });
+const channel = { chat: '-1001', title: 'Канал', url: 'https://t.me/rezko_news' };
+
+test('only an admin publishes the buyer loader and the replacement survives restart', async () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'rezko-')), 'store.sqlite');
+  let catalog = openCatalog(path);
+  try {
+    catalog.access.save('main', channel);
+    const bundled = catalog.loader.current();
+    const version = '9.9.9';
+    const newFile = Buffer.from(Buffer.from(bundled.content).toString('utf8').replace(/^VERSION\s*=.*$/m, 'VERSION = "' + version + '"'));
+    const calls = [];
+    let downloaded = newFile;
+    const api = async (method, payload) => {
+      calls.push([method, payload]);
+      if (method === 'getChatMember') return { status: 'member' };
+      if (method === 'sendPhoto') return { message_id: 12 };
+    };
+    api.downloadFile = async () => downloaded;
+    const make = () => botHandler({ api, catalog, webappUrl: 'https://rezko.example/', adminIds: new Set(['7']), botUserId: 99 });
+    let bot = make();
+    const click = (id, data) => bot({ callback_query: { id: 'test', from: user(id), data, message: incoming(id, { message_id: 12 }) } });
+    const file = id => bot({ message: incoming(id, { document: { file_name: 'loader.py', file_id: 'test', file_size: newFile.length } }) });
+    await click(8, 'admin:loader');
+    await file(8);
+    assert.equal(catalog.loader.current().version, bundled.version);
+    await click(7, 'admin:loader');
+    downloaded = Buffer.from('VERSION = "9.9.9"');
+    await file(7);
+    assert.equal(catalog.loader.current().version, bundled.version);
+    downloaded = newFile;
+    await file(7);
+    const confirmation = calls.flatMap(([, p]) => p.reply_markup?.inline_keyboard?.flat() ?? [])
+      .find(button => button.callback_data?.startsWith('admin:loader-publish:'));
+    assert(confirmation);
+    assert.equal(catalog.loader.current().version, bundled.version);
+    await click(7, confirmation.callback_data);
+    catalog.close();
+    catalog = openCatalog(path);
+    bot = make();
+    assert.equal(catalog.loader.current().version, version);
+    await click(8, 'download-loader');
+    const sent = calls.filter(([method]) => method === 'sendDocument').at(-1)[1];
+    assert.deepEqual(Buffer.from(await sent.get('document').arrayBuffer()), newFile);
+    assert.equal(sent.get('document').name, 'rezko_loader.py');
+  } finally {
+    catalog.close();
+    unlinkSync(path);
+    rmdirSync(dirname(path));
+  }
+});
+
+test('first start joins announcements and later starts respect opt-out', async () => {
+  const catalog = openCatalog(':memory:');
+  try {
+    const api = async method => method === 'sendPhoto' ? { message_id: 12 } : { status: 'member' };
+    catalog.access.save('main', channel);
+    const bot = botHandler({ api, catalog, webappUrl: 'https://rezko.example/', adminIds: new Set(), botUserId: 99 });
+    const send = (id, text) => bot({ message: incoming(id, { text }) });
+    await send(8, '/menu');
+    assert.equal(catalog.audience.count(), 0);
+    await send(8, '/start');
+    await send(8, '/start');
+    assert.equal(catalog.audience.count(), 1);
+    await send(8, '/stop');
+    await send(8, '/start');
+    assert.equal(catalog.audience.count(), 0);
+    const body = await deliverBroadcast(async (_, payload) => payload, 8, 'Новость');
+    assert.equal(body.reply_markup, undefined);
+  } finally { catalog.close(); }
+});
+
+test('migration updates the standard card without changing its link, price, or visibility', () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'rezko-migration-')), 'store.sqlite');
+  const before = new DatabaseSync(path);
+  before.exec('CREATE TABLE lots (id TEXT PRIMARY KEY,platform TEXT,title TEXT,price TEXT,url TEXT,description TEXT,visible INTEGER)');
+  before.prepare('INSERT INTO lots VALUES (?,?,?,?,?,?,?)')
+    .run('autosmm-4', 'funpay', 'Old', '450 ₽', 'https://funpay.com/lots/offer?id=123', 'Old description', 0);
+  before.close();
+  const catalog = openCatalog(path);
+  try {
+    const row = catalog.all().find(item => item.id === 'autosmm-4');
+    assert.equal(row.title, 'AutoSMM · 1.0');
+    assert.equal(row.url, 'https://funpay.com/lots/offer?id=123');
+    assert.equal(row.price, '450 ₽');
+    assert.equal(row.visible, 0);
+  } finally {
+    catalog.close();
+    unlinkSync(path);
+    rmdirSync(dirname(path));
+  }
+});

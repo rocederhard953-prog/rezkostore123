@@ -8,6 +8,8 @@ import logging
 import os
 import re
 import secrets
+import shutil
+import subprocess
 import tempfile
 import threading
 import time
@@ -57,7 +59,7 @@ def call(route, body, token, *, base=None):
         raise APIError("Не удалось получить ответ от магазина Rezko.") from None
 
 NAME = "Rezko"
-VERSION = "1.0.2"
+VERSION = "1.0.4"
 DESCRIPTION = "Активация и установка купленных плагинов."
 CREDITS = "Rezko"
 UUID = "6ec676fd-2b90-4da0-9321-9f0bb1093d1b"
@@ -133,10 +135,43 @@ def entry_file(slug):
     return Path("plugins") / f"rezko_managed_{slug}.py"
 
 
-def install(slug, release):
-    from cryptography.exceptions import InvalidSignature
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+def verify_signature(public_key, signature, payload):
+    if len(public_key) != 32 or len(signature) != 64:
+        raise APIError("Сервер прислал неверный ключ или подпись пакета.")
+    try:
+        from cryptography.exceptions import InvalidSignature
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    except ImportError:
+        executable = shutil.which("openssl")
+        if not executable:
+            raise APIError("Для проверки подписи установите cryptography в окружение Cardinal или добавьте OpenSSL.") from None
+        with tempfile.TemporaryDirectory(prefix="rezko-signature-") as directory:
+            root = Path(directory)
+            # RFC 8410 SubjectPublicKeyInfo header for a raw Ed25519 public key.
+            (root / "key.der").write_bytes(bytes.fromhex("302a300506032b6570032100") + public_key)
+            (root / "signature").write_bytes(signature)
+            (root / "payload").write_bytes(payload)
+            try:
+                result = subprocess.run(
+                    [executable, "pkeyutl", "-verify", "-rawin", "-pubin", "-keyform", "DER",
+                     "-inkey", str(root / "key.der"), "-sigfile", str(root / "signature"),
+                     "-in", str(root / "payload")],
+                    capture_output=True, timeout=10, check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                raise APIError("Не удалось запустить OpenSSL. Установите cryptography в окружение Cardinal.") from None
+        if result.returncode:
+            if b"unknown option" in result.stderr.lower() or b"invalid option" in result.stderr.lower():
+                raise APIError("Для проверки подписи нужен OpenSSL 3 или библиотека cryptography.")
+            raise APIError("Подпись пакета не прошла проверку.")
+        return
+    try:
+        Ed25519PublicKey.from_public_bytes(public_key).verify(signature, payload)
+    except (ValueError, InvalidSignature):
+        raise APIError("Подпись пакета не прошла проверку.") from None
 
+
+def install(slug, release):
     target = entry_file(slug)
     version = release["version"]
     if not VERSION_ID.fullmatch(version):
@@ -147,9 +182,9 @@ def install(slug, release):
         public_key = base64.b64decode(trusted_public_key(), validate=True)
         digest = hashlib.sha256(package).hexdigest()
         payload = f"rezko-v1\n{slug}\n{version}\n{digest}".encode("ascii")
-        Ed25519PublicKey.from_public_bytes(public_key).verify(signature, payload)
-    except (ValueError, InvalidSignature):
-        raise APIError("Подпись пакета не прошла проверку. Проверьте REZKO_PUBLIC_KEY.") from None
+        verify_signature(public_key, signature, payload)
+    except (ValueError, TypeError, KeyError):
+        raise APIError("Сервер прислал пакет в неверном формате.") from None
 
     with LOCK, zipfile.ZipFile(io.BytesIO(package)) as archive:
         members = archive.infolist()
@@ -158,7 +193,6 @@ def install(slug, release):
         root = DATA / "releases" / slug
         root.mkdir(parents=True, exist_ok=True)
         # Keep release directories immutable while a running Cardinal may still use them.
-        import shutil
         stage = Path(tempfile.mkdtemp(prefix="release-", dir=root))
         staged_shim = None
         try:
@@ -241,6 +275,8 @@ def register(cardinal, *_):
     bot = tg.bot
     sessions = {}
     busy = set()
+    restart_pending = set()
+    panel_messages = {}
 
     def allowed(message, user):
         return message.chat.type == "private" and user.id in tg.authorized_users
@@ -248,21 +284,69 @@ def register(cardinal, *_):
     def button(label, action):
         return InlineKeyboardButton(label, callback_data="rz:" + action)
 
-    def panel(chat, message_id, text, rows):
+    def panel(chat, message_id, text, rows, cover=None):
         keys = InlineKeyboardMarkup()
         for row in rows:
             keys.row(*row)
-        if message_id:
-            from telebot.apihelper import ApiTelegramException
+        from telebot.apihelper import ApiTelegramException
+
+        message_id = message_id or panel_messages.get(chat)
+        if message_id and not cover:
             try:
                 bot.edit_message_text(text, chat, message_id, reply_markup=keys, parse_mode=None)
-                return
+                panel_messages[chat] = message_id
+                return message_id
             except ApiTelegramException as error:
                 if "message is not modified" in str(error).lower():
-                    return
+                    return message_id
                 if error.error_code != 400:
                     raise
-        bot.send_message(chat, text, reply_markup=keys, parse_mode=None)
+        message = None
+        if cover:
+            try:
+                media = io.BytesIO(base64.b64decode(cover, validate=True))
+                media.name = "cover.jpg"
+                message = bot.send_photo(chat, media, caption=text, reply_markup=keys, parse_mode=None)
+            except ValueError:
+                pass
+            except ApiTelegramException as error:
+                if error.error_code != 400:
+                    raise
+        if message is None:
+            message = bot.send_message(chat, text, reply_markup=keys, parse_mode=None)
+        new_id = getattr(message, "message_id", None)
+        if new_id:
+            panel_messages[chat] = new_id
+            if message_id and message_id != new_id:
+                try:
+                    bot.delete_message(chat, message_id)
+                except ApiTelegramException:
+                    pass
+        return new_id
+
+    def cover_for(slug):
+        try:
+            return buyer_api("cover", slug=slug).get("cover")
+        except APIError:
+            return None
+
+    def details(chat, msg, item, note=""):
+        slug = item["slug"]
+        status = plugin_status(cardinal, item)
+        rows = []
+        if "Нужен перезапуск" in status:
+            with LOCK:
+                restart_pending.add(slug)
+            rows.append([button("Перезапустить Cardinal", "restart:" + slug)])
+        else:
+            label = "Обновить" if "⬆️" in status else "Установить актуальную версию"
+            if "⚪ Активирован ключ" in status or "⬆️" in status or "⚠️" in status:
+                rows.append([button(label, "i:" + slug)])
+        rows.append([button("Назад", "home")])
+        text = f"{item['name']} · {item['latest']}\n{status}"
+        if note:
+            text += "\n\n" + note
+        panel(chat, msg, text, rows, cover_for(slug))
 
     def home(chat, message_id=None, note="", page=0):
         rows = [[button("Активировать ключ", "key")],
@@ -319,7 +403,7 @@ def register(cardinal, *_):
             return
         sessions[chat] = {"key": key, "item": item, "expires": time.monotonic() + 900}
         panel(chat, session["message"], f"🟡 {item['name']} · {item['latest']}\nЖдёт активации",
-              [[button("Активировать и установить", "confirm")], [button("Назад", "home")]])
+              [[button("Активировать и установить", "confirm")], [button("Назад", "home")]], item.get("cover"))
         from telebot.apihelper import ApiTelegramException
         try:
             bot.delete_message(chat, message.message_id)
@@ -336,9 +420,9 @@ def register(cardinal, *_):
         elif action.startswith("page:"):
             home(chat, msg, page=int(action.split(":")[1]))
         elif action == "key":
-            sessions[chat] = {"waiting": True, "message": msg, "expires": time.monotonic() + 900}
-            panel(chat, msg, "Отправьте ключ, который получили в чате заказа FunPay.",
-                  [[button("Отмена", "cancel")]])
+            prompt = panel(chat, msg, "Отправьте ключ, который получили в чате заказа FunPay.",
+                           [[button("Отмена", "cancel")]])
+            sessions[chat] = {"waiting": True, "message": prompt or msg, "expires": time.monotonic() + 900}
         elif action == "cancel":
             sessions.pop(chat, None)
             home(chat, msg)
@@ -351,10 +435,29 @@ def register(cardinal, *_):
                 item = next((p for p in buyer_api("plugins")["plugins"] if p["slug"] == slug), None)
                 if item is None:
                     raise APIError("Плагин недоступен.")
-                panel(chat, msg, item["name"] + "\n" + plugin_status(cardinal, item),
-                      [[button("Установить актуальную версию", "i:" + slug)], [button("Назад", "home")]])
+                details(chat, msg, item)
             except APIError as error:
                 home(chat, msg, str(error))
+        elif action.startswith("restart:"):
+            slug = action.split(":", 1)[1]
+            restart = getattr(tg, "restart_cardinal", None)
+            if not callable(restart):
+                panel(chat, msg, "Для перезапуска отправьте /restart своим сообщением.",
+                      [[button("Назад", "home")]])
+                return
+            with LOCK:
+                if slug not in restart_pending or busy:
+                    return
+                pending = restart_pending.copy()
+                restart_pending.clear()
+            try:
+                bot.send_message(chat, "/restart", parse_mode=None)
+                # Telegram does not deliver a bot's own outgoing command as an update.
+                restart(query.message)
+            except Exception:
+                with LOCK:
+                    restart_pending.update(pending)
+                raise
         elif action == "confirm" or action.startswith("i:"):
             with LOCK:
                 if chat in busy:
@@ -370,13 +473,21 @@ def register(cardinal, *_):
                     sessions.pop(chat, None)
                 else:
                     slug = action[2:]
-                install(slug, buyer_api("download", slug=slug))
-                home(chat, msg, "Плагин установлен. Перезапустите Cardinal.")
+                version = install(slug, buyer_api("download", slug=slug))
+                with LOCK:
+                    restart_pending.add(slug)
+                name = item["name"] if action == "confirm" else next(
+                    (plugin["name"] for plugin in buyer_api("plugins")["plugins"] if plugin["slug"] == slug), slug)
+                panel(chat, msg, f"{name} · {version}\n\n✅ Плагин установлен. Перезапустите Cardinal.",
+                      [[button("Перезапустить Cardinal", "restart:" + slug)], [button("Назад", "home")]],
+                      cover_for(slug))
             except APIError as error:
                 home(chat, msg, str(error))
-            except (ImportError, OSError, ValueError, SyntaxError, zipfile.BadZipFile):
+            except (ImportError, OSError, ValueError, SyntaxError, zipfile.BadZipFile) as error:
                 LOG.exception("Rezko could not install a release")
-                home(chat, msg, "Не удалось установить пакет. Проверьте журнал Cardinal.")
+                detail = error.strerror if isinstance(error, OSError) else None
+                reason = type(error).__name__ + (f": {detail}" if detail else "")
+                home(chat, msg, f"Не удалось установить пакет ({reason}).")
             finally:
                 with LOCK:
                     busy.discard(chat)
